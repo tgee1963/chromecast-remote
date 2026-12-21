@@ -54,6 +54,7 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     private TextView volumeLabel;
     private boolean pairingInProgress;
     private boolean resumed;
+    private boolean tvSupportsVolume = true;
 
     // key repeat while a button is held
     private int heldKey;
@@ -386,8 +387,19 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     }
 
     @Override
+    public void onFeatures(int supportedByTv) {
+        boolean volumeOk = (supportedByTv & RemoteClient.FEATURE_VOLUME) != 0;
+        main.post(() -> {
+            tvSupportsVolume = volumeOk;
+            if (!volumeOk) volumeLabel.setText("This TV isn't accepting volume from phones. On the TV: Settings → Remotes & Accessories → Volume control → CEC, then restart the Chromecast.");
+        });
+    }
+
+    @Override
     public void onVolume(int level, int max, boolean muted) {
-        main.post(() -> volumeLabel.setText(muted ? "Muted" : (max > 0 ? "Volume " + level + " / " + max : "")));
+        main.post(() -> {
+            if (tvSupportsVolume) volumeLabel.setText(muted ? "Muted" : (max > 0 ? "Volume " + level + " / " + max : ""));
+        });
     }
 
     private void setStatus(String name, boolean connected) {

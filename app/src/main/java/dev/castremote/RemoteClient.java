@@ -19,8 +19,18 @@ final class RemoteClient {
     static final int DIRECTION_END_LONG = 2;
     static final int DIRECTION_SHORT = 3;
 
+    // Feature bits negotiated with the TV (same values Google's remote uses).
+    static final int FEATURE_PING = 1;
+    static final int FEATURE_KEY = 1 << 1;
+    static final int FEATURE_POWER = 1 << 5;
+    static final int FEATURE_VOLUME = 1 << 6;
+    static final int FEATURE_APP_LINK = 1 << 9;
+    private static final int WANTED_FEATURES =
+            FEATURE_PING | FEATURE_KEY | FEATURE_POWER | FEATURE_VOLUME | FEATURE_APP_LINK;
+
     interface Listener {
         void onConnected();
+        void onFeatures(int supportedByTv);
         void onDisconnected(Exception error, boolean needsPairing);
         void onVolume(int level, int max, boolean muted);
     }
@@ -48,6 +58,7 @@ final class RemoteClient {
     private void run() {
         boolean active = false;
         boolean reached = false;
+        int features = WANTED_FEATURES;
         try {
             Socket raw = new Socket();
             raw.connect(new InetSocketAddress(host, PORT), 5000);
@@ -60,9 +71,12 @@ final class RemoteClient {
             while (!closed) {
                 Proto.Message m = Proto.parse(Proto.readDelimited(in));
                 if (m.has(1)) {
-                    // remote_configure: answer with our device info
+                    // remote_configure: the TV lists what it supports; answer with what we'll use.
+                    int supported = (int) m.getMessage(1).getLong(1, WANTED_FEATURES);
+                    features = WANTED_FEATURES & supported;
+                    listener.onFeatures(supported);
                     send(new Proto.Writer().message(1, new Proto.Writer()
-                            .varint(1, 622)
+                            .varint(1, features)
                             .message(2, new Proto.Writer()
                                     .string(1, Build.MODEL)
                                     .string(2, Build.MANUFACTURER)
@@ -71,7 +85,7 @@ final class RemoteClient {
                                     .string(5, "atvremote")
                                     .string(6, "1.0.0"))));
                 } else if (m.has(2)) {
-                    send(new Proto.Writer().message(2, new Proto.Writer().varint(1, 622)));
+                    send(new Proto.Writer().message(2, new Proto.Writer().varint(1, features)));
                     if (!active) {
                         active = true;
                         listener.onConnected();
