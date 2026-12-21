@@ -1,0 +1,133 @@
+package dev.castremote;
+
+import android.os.Build;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.net.ssl.SSLSocket;
+
+/** Control connection to a paired Google TV on port 6466. */
+final class RemoteClient {
+    static final int PORT = 6466;
+
+    static final int DIRECTION_START_LONG = 1;
+    static final int DIRECTION_END_LONG = 2;
+    static final int DIRECTION_SHORT = 3;
+
+    interface Listener {
+        void onConnected();
+        void onDisconnected(Exception error, boolean needsPairing);
+        void onVolume(int level, int max, boolean muted);
+    }
+
+    private final String host;
+    private final CertManager certs;
+    private final Listener listener;
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private volatile SSLSocket socket;
+    private volatile OutputStream out;
+    private volatile boolean closed;
+
+    RemoteClient(String host, CertManager certs, Listener listener) {
+        this.host = host;
+        this.certs = certs;
+        this.listener = listener;
+    }
+
+    void connect() {
+        Thread t = new Thread(this::run, "remote-reader");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void run() {
+        boolean active = false;
+        boolean reached = false;
+        try {
+            Socket raw = new Socket();
+            raw.connect(new InetSocketAddress(host, PORT), 5000);
+            reached = true;
+            SSLSocket s = (SSLSocket) certs.sslContext().getSocketFactory().createSocket(raw, host, PORT, true);
+            socket = s;
+            s.startHandshake();
+            out = s.getOutputStream();
+            InputStream in = s.getInputStream();
+            while (!closed) {
+                Proto.Message m = Proto.parse(Proto.readDelimited(in));
+                if (m.has(1)) {
+                    // remote_configure: answer with our device info
+                    send(new Proto.Writer().message(1, new Proto.Writer()
+                            .varint(1, 622)
+                            .message(2, new Proto.Writer()
+                                    .string(1, Build.MODEL)
+                                    .string(2, Build.MANUFACTURER)
+                                    .varint(3, 1)
+                                    .string(4, "1")
+                                    .string(5, "atvremote")
+                                    .string(6, "1.0.0"))));
+                } else if (m.has(2)) {
+                    send(new Proto.Writer().message(2, new Proto.Writer().varint(1, 622)));
+                    if (!active) {
+                        active = true;
+                        listener.onConnected();
+                    }
+                } else if (m.has(8)) {
+                    Proto.Message ping = m.getMessage(8);
+                    send(new Proto.Writer().message(9, new Proto.Writer().varint(1, ping.getLong(1, 0))));
+                } else if (m.has(50)) {
+                    Proto.Message v = m.getMessage(50);
+                    listener.onVolume((int) v.getLong(7, 0), (int) v.getLong(6, 0), v.getLong(8, 0) != 0);
+                }
+            }
+        } catch (Exception e) {
+            if (!closed) {
+                // The TV answered but dropped us before going active: it doesn't know our certificate.
+                boolean needsPairing = reached && !active;
+                listener.onDisconnected(e, needsPairing);
+            }
+        } finally {
+            close();
+        }
+    }
+
+    boolean isActive() {
+        return out != null && !closed;
+    }
+
+    void sendKey(int keyCode, int direction) {
+        send(new Proto.Writer().message(10, new Proto.Writer().varint(1, keyCode).varint(2, direction)));
+    }
+
+    void launchApp(String link) {
+        send(new Proto.Writer().message(90, new Proto.Writer().string(1, link)));
+    }
+
+    private void send(Proto.Writer msg) {
+        byte[] bytes = msg.toByteArray();
+        if (sender.isShutdown()) return;
+        sender.execute(() -> {
+            OutputStream o = out;
+            if (o == null) return;
+            try {
+                Proto.writeDelimited(o, bytes);
+            } catch (Exception e) {
+                if (!closed) {
+                    close();
+                    listener.onDisconnected(e, false);
+                }
+            }
+        });
+    }
+
+    void close() {
+        closed = true;
+        out = null;
+        sender.shutdown();
+        try { if (socket != null) socket.close(); } catch (Exception ignored) {}
+    }
+}

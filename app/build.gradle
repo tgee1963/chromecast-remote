@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Version comes from the release tag in CI (e.g. -PappVersionName=1.2.0 -PappVersionCode=5)
+def appVersionName = project.findProperty('appVersionName') ?: '1.0.0'
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()
+// GitHub repo the app checks for updates, as "owner/name"
+def updateRepo = project.findProperty('updateRepo') ?: System.getenv('GITHUB_REPOSITORY') ?: ''
+
+android {
+    namespace 'dev.castremote'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'dev.castremote'
+        minSdk 26
+        targetSdk 35
+        versionCode appVersionCode
+        versionName appVersionName
+        buildConfigField 'String', 'UPDATE_REPO', "\"${updateRepo}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv('SIGNING_KEYSTORE_PATH')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('SIGNING_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'castremote'
+                keyPassword System.getenv('SIGNING_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig System.getenv('SIGNING_KEYSTORE_PATH') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
