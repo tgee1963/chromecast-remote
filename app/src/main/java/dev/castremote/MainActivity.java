@@ -97,6 +97,8 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (downKey != 0) keyUp(downKey);
+        releaseKey();
     }
 
     @Override
@@ -195,11 +197,11 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
 
         // Volume
         LinearLayout vol = row();
-        vol.addView(roundButton(R.drawable.ic_volume_down, "Volume down", KeyEvent.KEYCODE_VOLUME_DOWN, true, BUTTON));
+        vol.addView(holdButton(R.drawable.ic_volume_down, "Volume down", KeyEvent.KEYCODE_VOLUME_DOWN));
         vol.addView(spacer(1));
         vol.addView(roundButton(R.drawable.ic_volume_off, "Mute", KeyEvent.KEYCODE_VOLUME_MUTE, false, BUTTON));
         vol.addView(spacer(1));
-        vol.addView(roundButton(R.drawable.ic_volume_up, "Volume up", KeyEvent.KEYCODE_VOLUME_UP, true, BUTTON));
+        vol.addView(holdButton(R.drawable.ic_volume_up, "Volume up", KeyEvent.KEYCODE_VOLUME_UP));
         body.addView(vol, rowParams(dp(18)));
 
         volumeLabel = new TextView(this);
@@ -262,6 +264,48 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
             return true;
         });
         return f;
+    }
+
+    /**
+     * Volume buttons behave like a physical remote: key down when pressed, key up when released.
+     * One tap is one step and holding lets the Chromecast repeat at its own pace.
+     * (Sending a lone "short press" for volume made some TVs ramp straight to 0 or max.)
+     */
+    private View holdButton(int icon, String label, int keyCode) {
+        View v = roundButton(icon, label, keyCode, false, BUTTON);
+        v.setOnTouchListener((view, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                view.setAlpha(0.6f);
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                keyDown(keyCode);
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                view.setAlpha(1f);
+                keyUp(keyCode);
+                if (a == MotionEvent.ACTION_UP) view.performClick();
+            }
+            return true;
+        });
+        return v;
+    }
+
+    private int downKey;
+    private final Runnable releaseStuckKey = () -> { if (downKey != 0) keyUp(downKey); };
+
+    private void keyDown(int keyCode) {
+        if (!requireConnection()) return;
+        if (downKey != 0) keyUp(downKey);
+        downKey = keyCode;
+        remote.sendKey(keyCode, RemoteClient.DIRECTION_START_LONG);
+        // Never leave a key held on the TV, even if we miss the release.
+        main.postDelayed(releaseStuckKey, 8000);
+    }
+
+    private void keyUp(int keyCode) {
+        main.removeCallbacks(releaseStuckKey);
+        if (downKey != keyCode) return;
+        downKey = 0;
+        if (remote != null && remote.isActive()) remote.sendKey(keyCode, RemoteClient.DIRECTION_END_LONG);
     }
 
     private View appButton(String label, int color, String link) {
@@ -349,10 +393,20 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
                 && remote != null && remote.isActive()) {
-            sendKey(keyCode);
+            if (event.getRepeatCount() == 0) keyDown(keyCode);
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+                && remote != null && remote.isActive()) {
+            keyUp(keyCode);
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     // ---------------- Connection ----------------
