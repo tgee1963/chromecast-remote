@@ -24,12 +24,7 @@ Updates: the app checks for a new release twice a day (or from the ⋮ menu → 
 
 ## Publishing a new version
 
-Push a tag like `v1.2.0`. The **Build and release APK** workflow builds a signed APK and attaches it to a GitHub Release, which the app picks up as an update.
-
-```sh
-git tag v1.2.0
-git push origin v1.2.0
-```
+Change the number in `VERSION` (for example to `1.2.0`) and push to `main`. The **Build and release APK** workflow builds a signed APK and publishes it as GitHub Release `v1.2.0`, which the app picks up as an update.
 
 The signing key lives in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. Keep a backup of it: Android only installs updates signed with the same key.
 

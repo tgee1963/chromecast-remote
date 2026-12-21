@@ -3,7 +3,7 @@ plugins {
 }
 
 // Version comes from the release tag in CI (e.g. -PappVersionName=1.2.0 -PappVersionCode=5)
-def appVersionName = project.findProperty('appVersionName') ?: '1.0.0'
+def appVersionName = project.findProperty('appVersionName') ?: rootProject.file('VERSION').text.trim()
 def appVersionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()
 // GitHub repo the app checks for updates, as "owner/name"
 def updateRepo = project.findProperty('updateRepo') ?: System.getenv('GITHUB_REPOSITORY') ?: ''

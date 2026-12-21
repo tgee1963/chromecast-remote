@@ -1,8 +1,10 @@
 name: Build and release APK
 
+# Bump the number in VERSION and push to main to publish a new release.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [VERSION]
   workflow_dispatch:
 
 permissions:
@@ -24,15 +26,12 @@ jobs:
       - name: Work out version
         id: ver
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="0.0.${GITHUB_RUN_NUMBER}"
-          fi
+          VERSION="$(tr -d '[:space:]' < VERSION)"
           IFS=. read -r MA MI PA <<< "$VERSION"
           CODE=$(( ${MA:-0} * 10000 + ${MI:-0} * 100 + ${PA:-0} ))
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Decode signing key
         env:
@@ -41,11 +40,9 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          else
             echo "::error::Add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD repository secrets. Releases must be signed with the release key so they install as updates."
             exit 1
-          else
-            echo "::warning::No signing key; this test build uses a debug key."
           fi
 
       - name: Build
@@ -65,14 +62,14 @@ jobs:
           path: CastRemote-*.apk
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" CastRemote-*.apk --clobber
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CastRemote-*.apk --clobber
           else
-            gh release create "$GITHUB_REF_NAME" CastRemote-*.apk \
+            gh release create "$TAG" CastRemote-*.apk --target "$GITHUB_SHA" \
               --title "Cast Remote ${{ steps.ver.outputs.version }}" \
               --generate-notes
           fi
