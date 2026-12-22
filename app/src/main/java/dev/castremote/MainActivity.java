@@ -522,6 +522,10 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
                 main.post(() -> showVoice("Listening…", LISTENING));
             }
 
+            @Override public void onSent() {
+                main.post(() -> showVoice("Searching…", BUTTON));
+            }
+
             @Override public void onEnded(VoiceSession.End reason) {
                 main.post(() -> {
                     voice = null;
