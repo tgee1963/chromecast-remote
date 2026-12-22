@@ -6,3 +6,7 @@ local.properties
 *.keystore
 .idea/
 *.iml
+
+# Debian app
+__pycache__/
+debian-app/dist/
