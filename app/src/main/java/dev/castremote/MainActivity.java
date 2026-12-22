@@ -1,5 +1,6 @@
 package dev.castremote;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -43,6 +44,8 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     private static final int BUTTON = 0xFF2B2F36;
     private static final int TEXT = 0xFFE6E9EE;
     private static final int DIM = 0xFF8A93A0;
+    private static final int LISTENING = 0xFFD93025;
+    private static final String VOICE_HINT = "Hold the mic and speak, or tap it";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
@@ -55,6 +58,10 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     private boolean pairingInProgress;
     private boolean resumed;
     private boolean tvSupportsVolume = true;
+    private boolean tvSupportsVoice = true;
+    private View micButton;
+    private TextView voiceLabel;
+    private VoiceSession voice;
 
     // key repeat while a button is held
     private int heldKey;
@@ -99,6 +106,7 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
         resumed = false;
         if (downKey != 0) keyUp(downKey);
         releaseKey();
+        if (voice != null) voice.cancel();
     }
 
     @Override
@@ -168,12 +176,22 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // Power / input
+        // Power / voice search / input
         LinearLayout top = row();
         top.addView(roundButton(R.drawable.ic_power, "Power", KeyEvent.KEYCODE_POWER, false, 0xFF3A2A2E));
         top.addView(spacer(1));
+        micButton = micButton();
+        top.addView(micButton);
+        top.addView(spacer(1));
         top.addView(roundButton(R.drawable.ic_input, "Input", KeyEvent.KEYCODE_TV_INPUT, false, BUTTON));
         body.addView(top, rowParams(dp(8)));
+
+        voiceLabel = new TextView(this);
+        voiceLabel.setTextColor(DIM);
+        voiceLabel.setTextSize(13);
+        voiceLabel.setGravity(Gravity.CENTER);
+        voiceLabel.setText(VOICE_HINT);
+        body.addView(voiceLabel, rowParams(dp(6)));
 
         // D-pad
         DpadView dpad = new DpadView(this);
@@ -182,7 +200,7 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
             public void onRelease(int key) { releaseKey(); }
         });
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(dp(290), dp(290));
-        dp.topMargin = dp(22);
+        dp.topMargin = dp(8);
         dp.gravity = Gravity.CENTER_HORIZONTAL;
         body.addView(dpad, dp);
 
@@ -461,6 +479,78 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
         return super.onKeyUp(keyCode, event);
     }
 
+    // ---------------- Voice search ----------------
+
+    /** Hold to talk and release to send, or tap to start and tap again to send. */
+    private View micButton() {
+        View v = roundButton(R.drawable.ic_mic, "Voice search", 0, false, BUTTON);
+        long[] startedAt = {0};
+        v.setOnTouchListener((view, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                // Keep the hold going if the finger drifts, instead of scrolling the page.
+                view.getParent().requestDisallowInterceptTouchEvent(true);
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                startedAt[0] = voice == null ? e.getEventTime() : 0;
+                toggleVoice();
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                boolean held = startedAt[0] != 0 && e.getEventTime() - startedAt[0] > 500;
+                if (held && voice != null) voice.finish();
+            }
+            return true;
+        });
+        v.setOnClickListener(view -> toggleVoice()); // screen readers click without touching
+        return v;
+    }
+
+    private void toggleVoice() {
+        if (voice != null) {
+            voice.finish();
+            return;
+        }
+        if (!requireConnection()) return;
+        if (!tvSupportsVoice) {
+            toast("This TV doesn't accept voice search from phones");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+            return;
+        }
+        voice = new VoiceSession(remote, new PhoneMicrophone(), new VoiceSession.Listener() {
+            @Override public void onListening() {
+                main.post(() -> showVoice("Listening…", LISTENING));
+            }
+
+            @Override public void onEnded(VoiceSession.End reason) {
+                main.post(() -> {
+                    voice = null;
+                    showVoice(VOICE_HINT, BUTTON);
+                    if (reason == VoiceSession.End.MIC_FAILED) {
+                        toast("Couldn't use the phone's microphone. Another app may be using it.");
+                    } else if (reason == VoiceSession.End.TV_DID_NOT_ANSWER) {
+                        toast("The TV didn't start voice search. Check that it's on and try again.");
+                    }
+                });
+            }
+        });
+        showVoice("Starting voice search…", LISTENING);
+        voice.start();
+    }
+
+    private void showVoice(String text, int buttonColor) {
+        voiceLabel.setText(text);
+        ((GradientDrawable) micButton.getBackground()).setColor(buttonColor);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (results.length == 0) return;
+        toast(results[0] == PackageManager.PERMISSION_GRANTED
+                ? "Microphone ready. Hold the mic button and speak."
+                : "Voice search needs the microphone. Allow it in the phone's settings for Cast Remote.");
+    }
+
     // ---------------- Connection ----------------
 
     private void connect(String host) {
@@ -495,7 +585,9 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     @Override
     public void onFeatures(int supportedByTv) {
         boolean volumeOk = (supportedByTv & RemoteClient.FEATURE_VOLUME) != 0;
+        boolean voiceOk = (supportedByTv & RemoteClient.FEATURE_VOICE) != 0;
         main.post(() -> {
+            tvSupportsVoice = voiceOk;
             tvSupportsVolume = volumeOk;
             if (!volumeOk) volumeLabel.setText("This TV isn't accepting volume from phones. On the TV: Settings → Remotes & Accessories → Volume control → CEC, then restart the Chromecast.");
         });
