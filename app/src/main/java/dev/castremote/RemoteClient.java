@@ -107,6 +107,9 @@ final class RemoteClient {
                         send(new Proto.Writer().message(30, new Proto.Writer().varint(1, id)));
                         v.onTvReady(id);
                     }
+                } else if (m.has(31)) {
+                    VoiceSession v = voice;
+                    if (v != null) v.onTvHeard();
                 } else if (m.has(32)) {
                     VoiceSession v = voice;
                     if (v != null) v.onTvEnded();
@@ -147,8 +150,13 @@ final class RemoteClient {
         sendKey(KeyEvent.KEYCODE_SEARCH, DIRECTION_SHORT);
     }
 
-    void sendVoice(int sessionId, byte[] pcm) {
-        send(new Proto.Writer().message(31, new Proto.Writer().varint(1, sessionId).bytes(2, pcm)));
+    /**
+     * The TV reads everything in field 31 as audio, so the samples go in as they are. Older
+     * public message definitions wrap them with a session id. That header can shift the 16-bit
+     * samples by a byte and turn speech into noise (tronikos/androidtvremote2 PR 52).
+     */
+    void sendVoice(byte[] pcm) {
+        send(new Proto.Writer().bytes(31, pcm));
     }
 
     /** sessionId is null if the TV never opened the session. */
@@ -190,6 +198,7 @@ final class RemoteClient {
         if (m.has(2)) return "set active";
         if (m.has(3)) return "error " + m.getMessage(3).fields;
         if (m.has(30)) return "voice begin session=" + m.getMessage(30).getLong(1, 0);
+        if (m.has(31)) return "voice heard";
         if (m.has(32)) return "voice end session=" + m.getMessage(32).getLong(1, 0);
         if (m.has(40)) return "power " + (m.getMessage(40).getLong(1, 0) != 0 ? "on" : "off");
         if (m.has(50)) {
