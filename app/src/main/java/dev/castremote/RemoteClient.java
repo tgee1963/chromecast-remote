@@ -70,6 +70,7 @@ final class RemoteClient {
             InputStream in = s.getInputStream();
             while (!closed) {
                 Proto.Message m = Proto.parse(Proto.readDelimited(in));
+                if (!m.has(8)) ConnectionLog.add("TV -> " + describe(m));
                 if (m.has(1)) {
                     // remote_configure: the TV lists what it supports; answer with what we'll use.
                     int supported = (int) m.getMessage(1).getLong(1, WANTED_FEATURES);
@@ -88,6 +89,7 @@ final class RemoteClient {
                     send(new Proto.Writer().message(2, new Proto.Writer().varint(1, features)));
                     if (!active) {
                         active = true;
+                        ConnectionLog.add("connected to " + host);
                         listener.onConnected();
                     }
                 } else if (m.has(8)) {
@@ -99,6 +101,7 @@ final class RemoteClient {
                 }
             }
         } catch (Exception e) {
+            ConnectionLog.add("disconnected: " + e);
             if (!closed) {
                 // The TV answered but dropped us before going active: it doesn't know our certificate.
                 boolean needsPairing = reached && !active;
@@ -114,6 +117,8 @@ final class RemoteClient {
     }
 
     void sendKey(int keyCode, int direction) {
+        ConnectionLog.add("app -> key " + keyCode + " " + (direction == DIRECTION_START_LONG ? "down"
+                : direction == DIRECTION_END_LONG ? "up" : "press"));
         send(new Proto.Writer().message(10, new Proto.Writer().varint(1, keyCode).varint(2, direction)));
     }
 
@@ -136,6 +141,24 @@ final class RemoteClient {
                 }
             }
         });
+    }
+
+    private static String describe(Proto.Message m) {
+        if (m.has(1)) {
+            Proto.Message c = m.getMessage(1);
+            Proto.Message d = c.getMessage(2);
+            return "configure features=0x" + Integer.toHexString((int) c.getLong(1, 0))
+                    + (d == null ? "" : " " + d.getString(2) + " " + d.getString(1) + " v" + d.getString(6));
+        }
+        if (m.has(2)) return "set active";
+        if (m.has(3)) return "error " + m.getMessage(3).fields;
+        if (m.has(40)) return "power " + (m.getMessage(40).getLong(1, 0) != 0 ? "on" : "off");
+        if (m.has(50)) {
+            Proto.Message v = m.getMessage(50);
+            return "volume level=" + v.getLong(7, -1) + " max=" + v.getLong(6, -1)
+                    + " muted=" + (v.getLong(8, 0) != 0) + " player=" + v.getString(3);
+        }
+        return "message fields " + m.fields.keySet();
     }
 
     void close() {

@@ -292,8 +292,16 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     private int downKey;
     private final Runnable releaseStuckKey = () -> { if (downKey != 0) keyUp(downKey); };
 
+    private boolean volumeTapMode() {
+        return prefs.getInt("volumeMode", 0) == 1;
+    }
+
     private void keyDown(int keyCode) {
         if (!requireConnection()) return;
+        if (volumeTapMode()) {
+            remote.sendKey(keyCode, RemoteClient.DIRECTION_SHORT);
+            return;
+        }
         if (downKey != 0) keyUp(downKey);
         downKey = keyCode;
         remote.sendKey(keyCode, RemoteClient.DIRECTION_START_LONG);
@@ -333,7 +341,9 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
         m.getMenu().add(0, 1, 0, "Choose TV");
         m.getMenu().add(0, 2, 1, "Pair again");
         m.getMenu().add(0, 3, 2, "Check for updates");
-        m.getMenu().add(0, 4, 3, "About");
+        m.getMenu().add(0, 5, 3, "Volume button mode");
+        m.getMenu().add(0, 6, 4, "Connection log");
+        m.getMenu().add(0, 4, 5, "About");
         m.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showDevicePicker(); break;
@@ -343,6 +353,8 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
                     break;
                 }
                 case 3: checkForUpdates(true); break;
+                case 5: chooseVolumeMode(); break;
+                case 6: showLog(); break;
                 case 4: new AlertDialog.Builder(this)
                         .setTitle("Cast Remote " + versionName())
                         .setMessage("A remote for Chromecast with Google TV and other Google TV / Android TV devices. "
@@ -355,6 +367,46 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
             return true;
         });
         m.show();
+    }
+
+    private void chooseVolumeMode() {
+        String[] modes = {
+                "Press and release (like the physical remote)",
+                "Single tap (one press per tap, holding does nothing extra)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Volume button mode")
+                .setSingleChoiceItems(modes, prefs.getInt("volumeMode", 0), (d, which) -> {
+                    prefs.edit().putInt("volumeMode", which).apply();
+                    ConnectionLog.add("volume mode -> " + (which == 0 ? "press and release" : "single tap"));
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showLog() {
+        TextView t = new TextView(this);
+        t.setText(ConnectionLog.dump());
+        t.setTextIsSelectable(true);
+        t.setTypeface(android.graphics.Typeface.MONOSPACE);
+        t.setTextSize(11);
+        t.setPadding(dp(16), dp(8), dp(16), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(t);
+        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+        new AlertDialog.Builder(this)
+                .setTitle("Connection log")
+                .setView(sv)
+                .setPositiveButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Cast Remote log",
+                            "Cast Remote " + versionName() + " on " + Build.MANUFACTURER + " " + Build.MODEL + "\n" + ConnectionLog.dump()));
+                    toast("Log copied");
+                })
+                .setNeutralButton("Clear", (d, w) -> ConnectionLog.clear())
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     // ---------------- Keys ----------------
@@ -452,7 +504,7 @@ public class MainActivity extends Activity implements RemoteClient.Listener {
     @Override
     public void onVolume(int level, int max, boolean muted) {
         main.post(() -> {
-            if (tvSupportsVolume) volumeLabel.setText(muted ? "Muted" : (max > 0 ? "Volume " + level + " / " + max : ""));
+            if (tvSupportsVolume) volumeLabel.setText(muted ? "Muted" : "Volume " + level + " / " + max);
         });
     }
 
