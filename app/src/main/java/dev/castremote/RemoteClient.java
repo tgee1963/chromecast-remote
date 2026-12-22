@@ -1,6 +1,7 @@
 package dev.castremote;
 
 import android.os.Build;
+import android.view.KeyEvent;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -8,6 +9,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import javax.net.ssl.SSLSocket;
 
@@ -22,11 +24,12 @@ final class RemoteClient {
     // Feature bits negotiated with the TV (same values Google's remote uses).
     static final int FEATURE_PING = 1;
     static final int FEATURE_KEY = 1 << 1;
+    static final int FEATURE_VOICE = 1 << 3;
     static final int FEATURE_POWER = 1 << 5;
     static final int FEATURE_VOLUME = 1 << 6;
     static final int FEATURE_APP_LINK = 1 << 9;
     private static final int WANTED_FEATURES =
-            FEATURE_PING | FEATURE_KEY | FEATURE_POWER | FEATURE_VOLUME | FEATURE_APP_LINK;
+            FEATURE_PING | FEATURE_KEY | FEATURE_VOICE | FEATURE_POWER | FEATURE_VOLUME | FEATURE_APP_LINK;
 
     interface Listener {
         void onConnected();
@@ -42,6 +45,7 @@ final class RemoteClient {
     private volatile SSLSocket socket;
     private volatile OutputStream out;
     private volatile boolean closed;
+    private volatile VoiceSession voice;
 
     RemoteClient(String host, CertManager certs, Listener listener) {
         this.host = host;
@@ -95,6 +99,17 @@ final class RemoteClient {
                 } else if (m.has(8)) {
                     Proto.Message ping = m.getMessage(8);
                     send(new Proto.Writer().message(9, new Proto.Writer().varint(1, ping.getLong(1, 0))));
+                } else if (m.has(30)) {
+                    // remote_voice_begin: the TV opened a voice session after our search key.
+                    VoiceSession v = voice;
+                    if (v != null) {
+                        int id = (int) m.getMessage(30).getLong(1, 0);
+                        send(new Proto.Writer().message(30, new Proto.Writer().varint(1, id)));
+                        v.onTvReady(id);
+                    }
+                } else if (m.has(32)) {
+                    VoiceSession v = voice;
+                    if (v != null) v.onTvEnded();
                 } else if (m.has(50)) {
                     Proto.Message v = m.getMessage(50);
                     listener.onVolume((int) v.getLong(7, 0), (int) v.getLong(6, 0), v.getLong(8, 0) != 0);
@@ -126,10 +141,27 @@ final class RemoteClient {
         send(new Proto.Writer().message(90, new Proto.Writer().string(1, link)));
     }
 
+    /** Ask the TV to listen. It answers with a session id, passed to the session. */
+    void startVoice(VoiceSession session) {
+        voice = session;
+        sendKey(KeyEvent.KEYCODE_SEARCH, DIRECTION_SHORT);
+    }
+
+    void sendVoice(int sessionId, byte[] pcm) {
+        send(new Proto.Writer().message(31, new Proto.Writer().varint(1, sessionId).bytes(2, pcm)));
+    }
+
+    /** sessionId is null if the TV never opened the session. */
+    void endVoice(VoiceSession session, Integer sessionId) {
+        if (voice == session) voice = null;
+        ConnectionLog.add("app -> voice end session=" + sessionId);
+        if (sessionId != null) send(new Proto.Writer().message(32, new Proto.Writer().varint(1, sessionId)));
+    }
+
     private void send(Proto.Writer msg) {
         byte[] bytes = msg.toByteArray();
         if (sender.isShutdown()) return;
-        sender.execute(() -> {
+        Runnable write = () -> {
             OutputStream o = out;
             if (o == null) return;
             try {
@@ -140,7 +172,12 @@ final class RemoteClient {
                     listener.onDisconnected(e, false);
                 }
             }
-        });
+        };
+        try {
+            sender.execute(write);
+        } catch (RejectedExecutionException ignored) {
+            // Closed by another thread since the check above.
+        }
     }
 
     private static String describe(Proto.Message m) {
@@ -152,6 +189,8 @@ final class RemoteClient {
         }
         if (m.has(2)) return "set active";
         if (m.has(3)) return "error " + m.getMessage(3).fields;
+        if (m.has(30)) return "voice begin session=" + m.getMessage(30).getLong(1, 0);
+        if (m.has(32)) return "voice end session=" + m.getMessage(32).getLong(1, 0);
         if (m.has(40)) return "power " + (m.getMessage(40).getLong(1, 0) != 0 ? "on" : "off");
         if (m.has(50)) {
             Proto.Message v = m.getMessage(50);

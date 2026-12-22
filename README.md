@@ -11,6 +11,7 @@ It speaks the same Android TV Remote protocol (v2) that Google's own remote uses
 - Round D‑pad with OK, Back, Home, Play/Pause
 - Volume up/down and mute (your phone's volume keys also control the TV while the app is open)
 - Power and Input buttons
+- Voice search with the phone's microphone: hold the mic button and speak, or tap to start and tap again to send
 - YouTube and Netflix shortcuts
 - Checks this repo's GitHub Releases for updates
 
