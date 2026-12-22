@@ -1,0 +1,67 @@
+name: Build and release Debian app
+
+# Bump the number in debian-app/VERSION and push to main to publish a new release.
+on:
+  push:
+    branches: [main]
+    paths: [debian-app/VERSION, .github/workflows/debian.yml]
+  pull_request:
+    paths: ['debian-app/**', .github/workflows/debian.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        debian: [bookworm, trixie]
+    container: debian:${{ matrix.debian }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and install the package
+        run: |
+          debian-app/build-deb.sh
+          apt-get update
+          apt-get install -y --no-install-recommends ./debian-app/dist/*.deb xvfb xauth dbus
+
+      - name: Test
+        run: python3 -W ignore -m unittest discover -s tests
+        working-directory: debian-app
+
+      - name: Start the installed app
+        run: |
+          cast-remote --version
+          status=0
+          timeout 10 xvfb-run -a dbus-run-session -- cast-remote --background || status=$?
+          test "$status" = 124  # still running when the time was up
+          test -f ~/.config/autostart/cast-remote.desktop
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The phone app updates from the repository's latest release, so a Debian release must
+      # never become the latest one.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          debian-app/build-deb.sh
+          VERSION="$(tr -d '[:space:]' < debian-app/VERSION)"
+          TAG="debian-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" debian-app/dist/*.deb --clobber
+          else
+            gh release create "$TAG" debian-app/dist/*.deb --target "$GITHUB_SHA" --latest=false \
+              --title "Cast Remote for Debian $VERSION" \
+              --notes "Download the .deb and install it with: sudo apt install ./cast-remote_${VERSION}_all.deb"
+          fi

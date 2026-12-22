@@ -4,6 +4,8 @@ A simple phone remote for **Chromecast with Google TV** (and other Google TV / A
 
 It speaks the same Android TV Remote protocol (v2) that Google's own remote uses, so there's nothing to install on the TV.
 
+There is also a [taskbar version for the Debian desktop](debian-app/README.md).
+
 ## Features
 
 - Finds TVs on your Wi‑Fi automatically, or connect by IP address

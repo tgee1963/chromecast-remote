@@ -1,0 +1,62 @@
+/* The remote. Colors match the phone app. */
+window.remote { background-color: #101317; }
+window.remote.floating { background-color: transparent; }
+.remote-body {
+  background-color: #101317;
+  background-image: linear-gradient(to bottom, #1A1E24, #101317 120px);
+  color: #E6E9EE;
+  padding: 10px 18px 18px 18px;
+}
+.floating .remote-body { border-radius: 38px; border: 1px solid #353B44; }
+.remote-body button {
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  outline: none;
+  color: #E6E9EE;
+  background-color: #2B2F36;
+}
+.remote-body button:hover { background-color: #363B44; }
+.remote-body button.held, .remote-body button:active { background-color: #4F5866; }
+.remote-body button.round, .remote-body button.power, .remote-body button.listening {
+  border-radius: 28px;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0;
+}
+.remote-body button.power { background-color: #3A2A2E; }
+.remote-body button.power:hover { background-color: #4B343A; }
+.remote-body button.listening, .remote-body button.listening:hover { background-color: #D93025; }
+.remote-body button.app {
+  border-radius: 21px;
+  min-height: 42px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: bold;
+  color: #FFFFFF;
+}
+.remote-body button.youtube { background-color: #E62117; }
+.remote-body button.youtube:hover { background-color: #F03A31; }
+.remote-body button.netflix { background-color: #000000; border: 1px solid #3A3F47; }
+.remote-body button.netflix:hover { background-color: #1C1F24; }
+.remote-body button.plain {
+  background-color: transparent;
+  min-width: 30px;
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: 10px;
+}
+.remote-body button.plain:hover { background-color: #2B2F36; }
+.remote-body .device { font-size: 15px; }
+.remote-body .hint { font-size: 12px; color: #8A93A0; }
+.remote-body .dot { color: #8A93A0; font-size: 14px; }
+.remote-body .dot.connected { color: #34C759; }
+.toast {
+  background-color: #E6E9EE;
+  color: #101317;
+  border-radius: 14px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
